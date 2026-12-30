@@ -1,9 +1,10 @@
 import json
 from pathlib import Path
+from typing import Any, Literal
 
 import pytest
 
-from regllm.cli import main
+from regllm.cli import _prediction_rows, main
 from regllm.errors import RegllmError
 from regllm.evaluate import ANSWER_KEYS, ID_KEYS, evaluate
 from regllm.export.preference import reverse_verdict
@@ -12,10 +13,28 @@ from regllm.schema import read_records
 
 
 @pytest.fixture
-def built(examples_dir, tmp_path):
+def built(examples_dir: Path, tmp_path: Path):
     out = tmp_path / "build"
     assert main(["build", str(examples_dir), "-o", str(out)]) == 0
     return out
+
+
+@pytest.mark.parametrize("indent", [None, 2], ids=["one-line", "pretty-printed"])
+@pytest.mark.parametrize("bom", [False, True], ids=["without-bom", "with-bom"])
+def test_prediction_rows_accepts_json_arrays(tmp_path: Path, bom: bool, indent: None | Literal[2]):
+    rows = [
+        {"id": "record-1", "answer": "First answer"},
+        {"id": "record-2", "answer": "Second answer"},
+    ]
+    path = tmp_path / "predictions.json"
+    content = json.dumps(rows, indent=indent).encode("utf-8")
+
+    if bom:
+        content = b"\xef\xbb\xbf" + content
+
+    path.write_bytes(content)
+
+    assert list(_prediction_rows(path)) == rows
 
 
 def test_integrations_doc_lists_eval_keys():
@@ -26,7 +45,7 @@ def test_integrations_doc_lists_eval_keys():
     assert missing == []
 
 
-def test_evaluate_matches_grader(built):
+def test_evaluate_matches_grader(built: Any):
     records = read_records(built / "records.jsonl")
     evals = [r for r in records if r.split == "eval"]
     preds = [{"id": r.id, "answer": r.reference} for r in evals]
@@ -42,7 +61,7 @@ def test_evaluate_matches_grader(built):
 
 @pytest.mark.parametrize("id_key", ID_KEYS)
 @pytest.mark.parametrize("answer_key", ANSWER_KEYS)
-def test_evaluate_accepts_every_id_and_answer_key(built, id_key, answer_key):
+def test_evaluate_accepts_every_id_and_answer_key(built: Any, id_key: str, answer_key: str) -> None:
     records = read_records(built / "records.jsonl")
     record = next(r for r in records if r.split == "eval")
     report = evaluate(records, [{id_key: record.id, answer_key: record.reference}])
@@ -50,7 +69,7 @@ def test_evaluate_accepts_every_id_and_answer_key(built, id_key, answer_key):
     assert report.overall["score"] == 1.0
 
 
-def test_evaluate_skips_null_answer_key(built):
+def test_evaluate_skips_null_answer_key(built: Any):
     records = read_records(built / "records.jsonl")
     record = next(r for r in records if r.split == "eval")
     report = evaluate(records, [{"id": record.id, "answer": None, "output": record.reference}])
@@ -58,7 +77,7 @@ def test_evaluate_skips_null_answer_key(built):
     assert report.overall["score"] == 1.0
 
 
-def test_evaluate_accepts_single_chat_message_dict(built):
+def test_evaluate_accepts_single_chat_message_dict(built: Any):
     records = read_records(built / "records.jsonl")
     record = next(r for r in records if r.split == "eval")
     plain = evaluate(records, [{"id": record.id, "answer": record.reference}])
@@ -69,7 +88,7 @@ def test_evaluate_accepts_single_chat_message_dict(built):
 
 
 @pytest.mark.parametrize("as_list", [False, True], ids=["object", "list"])
-def test_evaluate_accepts_content_parts(built, as_list):
+def test_evaluate_accepts_content_parts(built: Any, as_list: bool):
     records = read_records(built / "records.jsonl")
     record = next(r for r in records if r.split == "eval" and r.task == "compliance_check")
     plain = evaluate(records, [{"id": record.id, "answer": record.reference}])
@@ -88,7 +107,7 @@ def overall_for_answer(built, make_answer):
     return evaluate(records, [{"id": record.id, "answer": make_answer(record)}]).overall
 
 
-def test_evaluate_ignores_the_prompt_in_a_chat_answer(built):
+def test_evaluate_ignores_the_prompt_in_a_chat_answer(built: Any):
     chat = overall_for_answer(
         built,
         lambda r: [
@@ -99,7 +118,7 @@ def test_evaluate_ignores_the_prompt_in_a_chat_answer(built):
     assert chat == overall_for_answer(built, lambda r: "I do not know.")
 
 
-def test_evaluate_scores_the_last_of_two_assistant_turns(built):
+def test_evaluate_scores_the_last_of_two_assistant_turns(built: Any):
     chat = overall_for_answer(
         built,
         lambda r: [
@@ -112,12 +131,12 @@ def test_evaluate_scores_the_last_of_two_assistant_turns(built):
     assert chat == overall_for_answer(built, lambda r: "I do not know.")
 
 
-def test_evaluate_scores_a_chat_without_an_assistant_turn_as_empty(built):
+def test_evaluate_scores_a_chat_without_an_assistant_turn_as_empty(built: Any):
     chat = overall_for_answer(built, lambda r: [{"role": "user", "content": r.prompt}])
     assert chat == overall_for_answer(built, lambda r: "")
 
 
-def test_evaluate_rejects_bad_predictions(built):
+def test_evaluate_rejects_bad_predictions(built: Any):
     records = read_records(built / "records.jsonl")
     with pytest.raises(RegllmError, match="not in the records"):
         evaluate(records, [{"id": "nope", "answer": "x"}])
@@ -129,7 +148,7 @@ def test_evaluate_rejects_bad_predictions(built):
         evaluate(records, [])
 
 
-def test_cli_export_then_eval(built, tmp_path, capsys):
+def test_cli_export_then_eval(built: Any, tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     out = tmp_path / "trl"
     assert main(["export", str(built), "--to", "trl-grpo", "-o", str(out)]) == 0
     assert "reward.py" in capsys.readouterr().out
@@ -147,7 +166,7 @@ def test_cli_export_then_eval(built, tmp_path, capsys):
     assert data["scored"] == len(evals) - 1 and data["missing"] == 1
 
 
-def test_cli_export_errors(built, tmp_path, capsys):
+def test_cli_export_errors(built: Any, tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     rc = main(["export", str(built), "--to", "bedrock-rft", "-o", str(tmp_path / "b")])
     assert rc == 1
     assert "--ignore-limits" in capsys.readouterr().err
@@ -159,7 +178,7 @@ def test_cli_export_errors(built, tmp_path, capsys):
         main(["export", str(built), "--to", "cohere", "-o", str(tmp_path / "c")])
 
 
-def test_eval_verdict_gate_flag(built, tmp_path, capsys):
+def test_eval_verdict_gate_flag(built: Any, tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     records = read_records(built / "records.jsonl")
     record = next(r for r in records if r.task == "compliance_check")
     preds = tmp_path / "preds.jsonl"
@@ -176,7 +195,12 @@ def test_eval_verdict_gate_flag(built, tmp_path, capsys):
 
 
 @pytest.mark.parametrize("flags", [[], ["--json"]], ids=["table", "json"])
-def test_eval_fail_under(built, tmp_path, capsys, flags):
+def test_eval_fail_under(
+    built: Any,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    flags: list[str],
+) -> None:
     records = read_records(built / "records.jsonl")
     record = next(r for r in records if r.task == "compliance_check")
     preds = tmp_path / "preds.jsonl"
@@ -206,7 +230,12 @@ def test_eval_fail_under(built, tmp_path, capsys, flags):
 
 
 @pytest.mark.parametrize("threshold", ["-0.1", "1.5", "nan", "inf", "-inf"])
-def test_eval_fail_under_invalid(built, tmp_path, capsys, threshold):
+def test_eval_fail_under_invalid(
+    built: Any,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    threshold: str,
+) -> None:
     capsys.readouterr()
     # Invalid thresholds fail before opening or scoring prediction data.
     assert (
@@ -228,7 +257,7 @@ def test_eval_fail_under_invalid(built, tmp_path, capsys, threshold):
     )
 
 
-def test_export_verdict_gate_flag(built, tmp_path, capsys):
+def test_export_verdict_gate_flag(built: Any, tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     out = tmp_path / "grpo"
     args = ["export", str(built), "--verdict-gate"]
     assert main([*args, "--to", "trl-grpo", "-o", str(out)]) == 0
@@ -237,7 +266,9 @@ def test_export_verdict_gate_flag(built, tmp_path, capsys):
     assert "target trl-sft writes no grader" in capsys.readouterr().err
 
 
-def test_eval_explicit_label_verdict_gate_flag(built, tmp_path, capsys):
+def test_eval_explicit_label_verdict_gate_flag(
+    built: Any, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     from regllm.schema import write_jsonl
 
     records = read_records(built / "records.jsonl")
@@ -257,17 +288,33 @@ def test_eval_explicit_label_verdict_gate_flag(built, tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["overall"]["score"] == 0
 
 
-def test_serum_battery_and_scorecard(built, tmp_path, capsys):
+def test_serum_battery_and_scorecard(
+    built: Any, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     out = tmp_path / "serum"
     assert main(["export", str(built), "--to", "serum-battery", "-o", str(out)]) == 0
     records = read_records(built / "records.jsonl")
-    probes = json.loads((out / "battery.json").read_text())["probes"]
+    probes = json.loads((out / "battery.json").read_text(encoding="utf-8"))["probes"]
     assert [p["id"] for p in probes] == [r.id for r in records if r.split == "eval"]
+
     scorecard = tmp_path / "scorecard.json"
     results = [{"probe_id": p["id"], "response": p["expected_output"]} for p in probes]
-    scorecard.write_text(json.dumps({"probe_results": results}, indent=2))
+    scorecard.write_text(json.dumps({"probe_results": results}, indent=2), encoding="utf-8")
+
     capsys.readouterr()
     assert main(["eval", str(scorecard), "--records", str(built), "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["scored"] == len(probes)
     assert report["overall"]["score"] == 1.0
+
+    # Verify BOM-prefixed probe_results scorecards are supported.
+    bom_scorecard = tmp_path / "bom_scorecard.json"
+    bom_scorecard.write_text(
+        "\ufeff" + json.dumps({"probe_results": results}, indent=2),
+        encoding="utf-8",
+    )
+
+    assert main(["eval", str(bom_scorecard), "--records", str(built), "--json"]) == 0
+    bom_report = json.loads(capsys.readouterr().out)
+    assert bom_report["scored"] == len(probes)
+    assert bom_report["overall"]["score"] == 1.0

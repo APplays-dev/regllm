@@ -45,6 +45,8 @@ All notable changes to this project are recorded here.
 - Demo 5 traces a scored answer to its fictional source provision and checks the provenance hash offline (#239).
 
 ### Fixed
+
+- `regllm eval` accepts UTF-8 BOM-prefixed JSON arrays and Serum scorecards while preserving JSONL support (#285).
 - `export --to snowflake --split eval`: the README no longer stages or fine-tunes on train.csv, which was not written (#327).
 - `export --to serum-battery` says it needs eval records when there are none, as mlflow and pydantic-evals do (#331).
 - The `grounded` check no longer reports a share that rounds to the threshold, such as "only 60% ... (need 60%)" (#354).
